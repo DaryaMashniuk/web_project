@@ -41,11 +41,14 @@ public class AuthService {
         if (userRepository.existsByUsername(request.getUsername())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Username already exists");
         }
-        User user = new User(
-                request.getUsername(),
-                passwordEncoder.encode(request.getPassword()),
-                Set.of("ROLE_USER")
-        );
+
+        // Создание User через Builder
+        User user = User.builder()
+                .username(request.getUsername())
+                .password(passwordEncoder.encode(request.getPassword()))
+                .roles(Set.of("ROLE_USER"))
+                .build();
+
         userRepository.save(user);
     }
 
@@ -92,8 +95,15 @@ public class AuthService {
         Instant expiryDate = Instant.now().plusMillis(jwtUtils.getRefreshExpirationMs());
         String newSessionId = UUID.randomUUID().toString();
 
+        // Поиск существующей сессии устройства или создание новой через Builder
         DeviceSession session = deviceSessionRepository.findByUserAndDeviceId(user, deviceId)
-                .orElseGet(() -> new DeviceSession(user, deviceId, newSessionId, tokenHash, expiryDate));
+                .orElseGet(() -> DeviceSession.builder()
+                        .user(user)
+                        .deviceId(deviceId)
+                        .sessionId(newSessionId)
+                        .tokenHash(tokenHash)
+                        .expiryDate(expiryDate)
+                        .build());
 
         session.setSessionId(newSessionId);
         session.setTokenHash(tokenHash);

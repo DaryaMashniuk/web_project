@@ -42,7 +42,10 @@ public class SecurityConfig {
                                 "/swagger-ui/**",
                                 "/v3/api-docs/**",
                                 "/actuator/**",
-                                "/error"
+                                "/error",
+                                "/graphql",
+                                "/graphiql",
+                                "/graphiql/**"
                         ).permitAll()
                         .requestMatchers("/api/auth/me", "/api/photos/**").authenticated()
                         .anyRequest().authenticated()

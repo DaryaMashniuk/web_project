@@ -9,7 +9,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
-import java.util.Map;
 
 @Service
 public class PhotoService {
@@ -32,12 +31,15 @@ public class PhotoService {
     }
 
     public Photo createPhoto(PhotoRequest request) {
-        Photo photo = new Photo(
-                request.getTitle(),
-                request.getDescription(),
-                request.getAuthor(),
-                request.getImageUrl()
-        );
+        // Создание Photo через Builder
+        Photo photo = Photo.builder()
+                .title(request.getTitle())
+                .description(request.getDescription())
+                .author(request.getAuthor())
+                .imageUrl(request.getImageUrl())
+                .uploadedById(1L) // Дефолтный ID пользователя для REST вызова
+                .build();
+
         return photoRepository.save(photo);
     }
 

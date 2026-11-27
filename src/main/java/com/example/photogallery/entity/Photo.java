@@ -1,10 +1,19 @@
 package com.example.photogallery.entity;
 
 import jakarta.persistence.*;
+import lombok.*;
+
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(name = "photos")
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
 public class Photo {
 
     @Id
@@ -26,67 +35,28 @@ public class Photo {
     @Column(name = "uploaded_at", nullable = false, updatable = false)
     private LocalDateTime uploadedAt;
 
+    @Column(name = "uploaded_by_id", nullable = false)
+    private Long uploadedById;
+
+    @Column(name = "album_id")
+    private Long albumId;
+
+    @Builder.Default
+    private Integer width = 1920;
+
+    @Builder.Default
+    private Integer height = 1080;
+
+    @Builder.Default
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "photo_tags", joinColumns = @JoinColumn(name = "photo_id"))
+    @Column(name = "tag")
+    private List<String> tags = new ArrayList<>();
+
     @PrePersist
     protected void onCreate() {
-        this.uploadedAt = LocalDateTime.now();
-    }
-
-    public Photo() {
-    }
-
-    public Photo(String title, String description, String author, String imageUrl) {
-        this.title = title;
-        this.description = description;
-        this.author = author;
-        this.imageUrl = imageUrl;
-    }
-
-    // Геттеры и сеттеры
-    public Long getId() {
-        return id;
-    }
-
-    public void setId(Long id) {
-        this.id = id;
-    }
-
-    public String getTitle() {
-        return title;
-    }
-
-    public void setTitle(String title) {
-        this.title = title;
-    }
-
-    public String getDescription() {
-        return description;
-    }
-
-    public void setDescription(String description) {
-        this.description = description;
-    }
-
-    public String getAuthor() {
-        return author;
-    }
-
-    public void setAuthor(String author) {
-        this.author = author;
-    }
-
-    public String getImageUrl() {
-        return imageUrl;
-    }
-
-    public void setImageUrl(String imageUrl) {
-        this.imageUrl = imageUrl;
-    }
-
-    public LocalDateTime getUploadedAt() {
-        return uploadedAt;
-    }
-
-    public void setUploadedAt(LocalDateTime uploadedAt) {
-        this.uploadedAt = uploadedAt;
+        if (this.uploadedAt == null) {
+            this.uploadedAt = LocalDateTime.now();
+        }
     }
 }
