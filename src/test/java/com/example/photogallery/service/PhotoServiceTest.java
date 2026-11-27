@@ -13,6 +13,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -33,8 +34,20 @@ class PhotoServiceTest {
 
     @BeforeEach
     void setUp() {
-        testPhoto = new Photo("Закат", "Тестовое описание", "Иван", "https://example.com/sunset.jpg");
-        testPhoto.setId(1L);
+        // Создание объекта Photo через Builder с полным набором полей
+        testPhoto = Photo.builder()
+                .id(1L)
+                .title("Закат")
+                .description("Тестовое описание")
+                .author("Иван")
+                .imageUrl("https://example.com/sunset.jpg")
+                .uploadedById(1L)
+                .albumId(1L)
+                .width(1920)
+                .height(1080)
+                .uploadedAt(LocalDateTime.now())
+                .tags(List.of("nature", "sunset"))
+                .build();
     }
 
     @Test

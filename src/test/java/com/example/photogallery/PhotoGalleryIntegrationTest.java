@@ -1,9 +1,7 @@
 package com.example.photogallery;
 
 import com.example.photogallery.dto.*;
-import com.example.photogallery.repository.DeviceSessionRepository;
-import com.example.photogallery.repository.PhotoRepository;
-import com.example.photogallery.repository.UserRepository;
+import com.example.photogallery.repository.*;
 import com.example.photogallery.utils.JwtAuthenticationFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -71,16 +69,29 @@ class PhotoGalleryIntegrationTest {
     @Autowired
     private PhotoRepository photoRepository;
 
+    // Внедряем недостающие репозитории для корректной очистки внешних ключей
+    @Autowired
+    private CommentRepository commentRepository;
+
+    @Autowired
+    private AlbumRepository albumRepository;
+
+    @Autowired
+    private PermissionRepository permissionRepository;
+
     @BeforeEach
     void setUp() {
-        // Надежная ручная сборка MockMvc с фильтрами безопасности Spring Security
         this.mockMvc = MockMvcBuilders
                 .webAppContextSetup(context)
                 .apply(springSecurity())
                 .addFilter(jwtAuthenticationFilter)
                 .build();
 
+        // Порядок очистки: сначала зависимые сущности (дочерние), затем родительские
+        commentRepository.deleteAll();
+        permissionRepository.deleteAll();
         photoRepository.deleteAll();
+        albumRepository.deleteAll();
         deviceSessionRepository.deleteAll();
         userRepository.deleteAll();
     }
@@ -98,7 +109,7 @@ class PhotoGalleryIntegrationTest {
     @Test
     @DisplayName("2. Полный сценарий Варианта 7: Мульти-девайс, создание фото и изоляция сессий")
     void testFullMultiDeviceWorkflow() throws Exception {
-        // Шаг 1: Регистрация пользователя
+        // Регистрация
         RegisterRequest register = new RegisterRequest();
         register.setUsername("photographer");
         register.setPassword("strongPassword123");
@@ -108,7 +119,7 @@ class PhotoGalleryIntegrationTest {
                         .content(objectMapper.writeValueAsString(register)))
                 .andExpect(status().isCreated());
 
-        // Шаг 2: Вход с Устройства 1 (Ноутбук)
+        // Логин ноутбука
         LoginRequest laptopLogin = new LoginRequest();
         laptopLogin.setUsername("photographer");
         laptopLogin.setPassword("strongPassword123");
@@ -125,7 +136,7 @@ class PhotoGalleryIntegrationTest {
                 TokenResponse.class
         );
 
-        // Шаг 3: Вход с Устройства 2 (Телефон)
+        // Логин телефона
         LoginRequest phoneLogin = new LoginRequest();
         phoneLogin.setUsername("photographer");
         phoneLogin.setPassword("strongPassword123");
@@ -144,10 +155,12 @@ class PhotoGalleryIntegrationTest {
 
         assertEquals(2, deviceSessionRepository.count(), "Должно быть 2 активные сессии для разных устройств");
 
+        // Вызов защищенного маршрута
         mockMvc.perform(get("/api/auth/me")
                         .header("Authorization", "Bearer " + laptopTokens.getAccessToken()))
                 .andExpect(status().isOk());
 
+        // Создание фото
         PhotoRequest photoRequest = new PhotoRequest();
         photoRequest.setTitle("Северное сияние");
         photoRequest.setDescription("Полярная ночь");
@@ -161,11 +174,13 @@ class PhotoGalleryIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.title").value("Северное сияние"));
 
+        // Получение фото другим девайсом
         mockMvc.perform(get("/api/photos")
                         .header("Authorization", "Bearer " + phoneTokens.getAccessToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)));
 
+        // Обновление токена ноутбука (Refresh)
         RefreshTokenRequest refreshRequest = new RefreshTokenRequest();
         refreshRequest.setRefreshToken(laptopTokens.getRefreshToken());
 
@@ -180,18 +195,22 @@ class PhotoGalleryIntegrationTest {
                 TokenResponse.class
         );
 
+        // Старый токен ноутбука отозван
         mockMvc.perform(get("/api/photos")
                         .header("Authorization", "Bearer " + laptopTokens.getAccessToken()))
                 .andExpect(status().isUnauthorized());
 
+        // Новый токен ноутбука работает
         mockMvc.perform(get("/api/photos")
                         .header("Authorization", "Bearer " + newLaptopTokens.getAccessToken()))
                 .andExpect(status().isOk());
 
+        // Токен телефона по-прежнему активен
         mockMvc.perform(get("/api/photos")
                         .header("Authorization", "Bearer " + phoneTokens.getAccessToken()))
                 .andExpect(status().isOk());
 
+        // Выход с ноутбука
         RefreshTokenRequest logoutRequest = new RefreshTokenRequest();
         logoutRequest.setRefreshToken(newLaptopTokens.getRefreshToken());
 
