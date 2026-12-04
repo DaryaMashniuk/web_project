@@ -32,11 +32,9 @@
         .grid { display: grid; grid-template-columns: repeat(10, 32px); grid-template-rows: repeat(10, 32px); gap: 2px; background: #334155; padding: 3px; border-radius: 6px; }
         .cell { width: 32px; height: 32px; background: #0f172a; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: bold; border-radius: 2px; user-select: none; }
 
-        /* Поле игрока */
         #myBoard .cell { cursor: pointer; }
         #myBoard .cell:hover { background: #1e3a8a; }
 
-        /* Поле соперника */
         #enemyBoard .cell { cursor: pointer; }
         #enemyBoard .cell:hover { background: #b91c1c; }
 
@@ -44,7 +42,6 @@
         .cell.hit { background: #ef4444 !important; color: #fff; }
         .cell.miss { background: #475569 !important; color: #94a3b8; }
 
-        /* Оверлей блокировки полей до авторизации */
         .lock-overlay {
             position: absolute; top: 0; left: 0; right: 0; bottom: 0;
             background: rgba(11, 19, 41, 0.85);
@@ -80,7 +77,6 @@
 </div>
 
 <div class="boards-container">
-    <!-- Поле игрока -->
     <div class="board-card" id="myCard">
         <div class="lock-overlay" id="myLockOverlay">
             <div class="lock-icon">🔒</div>
@@ -94,7 +90,6 @@
         </div>
     </div>
 
-    <!-- Поле противника -->
     <div class="board-card" id="enemyCard">
         <div class="lock-overlay" id="enemyLockOverlay">
             <div class="lock-icon">🔒</div>
@@ -145,7 +140,6 @@
         box.scrollTop = box.scrollHeight;
     }
 
-    // Проверка и применение токена
     function handleLoginToken() {
         const token = document.getElementById("jwtToken").value.trim();
         const warning = document.getElementById("authWarning");
@@ -164,12 +158,10 @@
             warning.style.display = "none";
             isAuthorized = true;
 
-            // Разблокируем кнопки
             document.getElementById("createBtn").disabled = false;
             document.getElementById("gameIdInput").disabled = false;
             document.getElementById("joinBtn").disabled = false;
 
-            // Снимаем блокировку со своего поля
             document.getElementById("myLockOverlay").style.display = "none";
             document.getElementById("statusLabel").innerText = `Авторизован как: ${currentUser}. Создайте игру или введите ID.`;
             document.getElementById("myTitle").innerText = `Мой флот (${currentUser})`;
@@ -221,7 +213,6 @@
         }
     }
 
-    // ==================== ВАЛИДАЦИЯ ФЛОТА (1x4, 2x3, 3x2, 4x1) ====================
     function validateFleet(board) {
         const visited = Array(10).fill(false).map(() => Array(10).fill(false));
         const shipSizes = [];
@@ -229,7 +220,6 @@
         for (let i = 0; i < 10; i++) {
             for (let j = 0; j < 10; j++) {
                 if (board[i][j] && !visited[i][j]) {
-                    // Обход корабля в ширину
                     const cells = [];
                     const queue = [[i, j]];
                     visited[i][j] = true;
@@ -238,7 +228,6 @@
                         const [cx, cy] = queue.shift();
                         cells.push([cx, cy]);
 
-                        // 4 направления (по горизонтали и вертикали)
                         const dirs = [[0,1],[1,0],[0,-1],[-1,0]];
                         for (let [dx, dy] of dirs) {
                             const nx = cx + dx, ny = cy + dy;
@@ -249,14 +238,12 @@
                         }
                     }
 
-                    // Проверка формы (прямая линия)
                     const rows = new Set(cells.map(c => c[0]));
                     const cols = new Set(cells.map(c => c[1]));
                     if (rows.size > 1 && cols.size > 1) {
                         return { valid: false, error: "Корабль должен быть строго прямой линией, а не уголком!" };
                     }
 
-                    // Проверка соприкосновения по диагонали с другими кораблями
                     for (let [cx, cy] of cells) {
                         const diagDirs = [[-1,-1],[-1,1],[1,-1],[1,1]];
                         for (let [dx, dy] of diagDirs) {
@@ -274,7 +261,6 @@
             }
         }
 
-        // Подсчет количества кораблей каждого типа
         const counts = { 4: 0, 3: 0, 2: 0, 1: 0 };
         for (let size of shipSizes) {
             if (counts[size] !== undefined) {
@@ -294,7 +280,6 @@
         };
     }
 
-    // ==================== СЛУЧАЙНАЯ РАССТАНОВКА (Многократно) ====================
     function generateRandomFleet() {
         if (!isSetupPhase || !isAuthorized) return;
 
@@ -364,13 +349,11 @@
         }
     }
 
-    // Подтверждение флота с проверкой
     async function confirmMyShips() {
         if (!currentGameId) {
             return alert("Сначала создайте игру или присоединитесь к ней!");
         }
 
-        // Валидация правил морского боя
         const validation = validateFleet(myCustomShips);
         if (!validation.valid) {
             return alert(validation.error);
