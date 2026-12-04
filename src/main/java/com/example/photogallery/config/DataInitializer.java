@@ -37,7 +37,6 @@ public class DataInitializer implements CommandLineRunner {
     public void run(String... args) {
         if (photoRepository.count() > 0) return;
 
-        // Создаем пользователей через Builder
         User author1 = userRepository.save(User.builder()
                 .username("nature_lover")
                 .password(passwordEncoder.encode("pass123"))
@@ -52,7 +51,6 @@ public class DataInitializer implements CommandLineRunner {
                 .roles(Set.of("ROLE_USER"))
                 .build());
 
-        // Создаем альбомы через Builder
         Album albumNature = albumRepository.save(Album.builder()
                 .name("Природа и Горы")
                 .description("Красивые пейзажи")
@@ -82,7 +80,6 @@ public class DataInitializer implements CommandLineRunner {
             Long albumId = (i % 2 == 0) ? albumNature.getId() : albumCities.getId();
             String authorName = (i % 2 == 0) ? "nature_lover" : "urban_explorer";
 
-            // Создаем Photo через Builder
             Photo p = Photo.builder()
                     .title(sample[0] + " #" + (i + 1))
                     .description("Красивый снимок " + sample[0])
@@ -97,7 +94,6 @@ public class DataInitializer implements CommandLineRunner {
 
             Photo saved = photoRepository.save(p);
 
-            // Комментарии через Builder
             commentRepository.save(Comment.builder()
                     .text("Отличный кадр!")
                     .author(author2)

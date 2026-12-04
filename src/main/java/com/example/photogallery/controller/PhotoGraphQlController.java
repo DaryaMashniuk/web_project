@@ -107,7 +107,6 @@ public class PhotoGraphQlController {
         @SuppressWarnings("unchecked")
         List<String> tags = (List<String>) input.getOrDefault("tags", List.of());
 
-        // Создание сущности Photo через паттерн Builder
         Photo photo = Photo.builder()
                 .title(input.get("title").toString())
                 .description(input.getOrDefault("description", "").toString())
