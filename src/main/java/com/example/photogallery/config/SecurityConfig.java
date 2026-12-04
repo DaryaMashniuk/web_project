@@ -45,8 +45,9 @@ public class SecurityConfig {
                                 "/error",
                                 "/graphql",
                                 "/graphiql",
-                                "/graphiql/**"
-                        ).permitAll()
+                                "/graphiql/**",
+                                "/seabattle.html"
+                                ).permitAll()
                         .requestMatchers("/api/auth/me", "/api/photos/**").authenticated()
                         .anyRequest().authenticated()
                 )

@@ -114,3 +114,64 @@ type Mutation {
     updatePhoto(id: ID!, input: UpdatePhotoInput!): Photo!
     deletePhoto(id: ID!): Boolean!
 }
+
+
+enum CellState {
+    EMPTY
+    SHIP
+    HIT
+    MISS
+}
+
+type BoardCell {
+    x: Int!
+    y: Int!
+    state: CellState!
+}
+
+type GameMove {
+    x: Int!
+    y: Int!
+    result: CellState!
+    playerUsername: String!
+}
+
+type SeaBattleGame {
+    id: ID!
+    player1: String!
+    player2: String
+    turn: String!
+    status: GameStatus!
+    winner: String
+    lastMove: GameMove
+    myShips: [[Boolean!]!]
+}
+
+extend type Query {
+    getGame(id: ID!): SeaBattleGame
+    getActiveGames: [SeaBattleGame!]!
+}
+
+extend type Mutation {
+    createGame: SeaBattleGame!
+    joinGame(gameId: ID!): SeaBattleGame!
+    placeShips(gameId: ID!, ships: [ShipCoordinateInput!]!): SeaBattleGame!
+    fireShot(gameId: ID!, x: Int!, y: Int!): GameMove!
+}
+
+type Subscription {
+    gameUpdated(gameId: ID!): SeaBattleGame!
+    shotFired(gameId: ID!): GameMove!
+}
+
+enum GameStatus {
+    WAITING_FOR_OPPONENT
+    SETTING_UP_SHIPS
+    IN_PROGRESS
+    FINISHED
+}
+
+input ShipCoordinateInput {
+    x: Int!
+    y: Int!
+}

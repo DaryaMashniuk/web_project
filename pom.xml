@@ -99,7 +99,15 @@
 			<groupId>io.micrometer</groupId>
 			<artifactId>micrometer-registry-prometheus</artifactId>
 		</dependency>
-
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-websocket</artifactId>
+		</dependency>
+		<!-- Project Reactor для реактивных потоков Flux (Subscriptions) -->
+		<dependency>
+			<groupId>io.projectreactor</groupId>
+			<artifactId>reactor-core</artifactId>
+		</dependency>
 		<!-- Тестирование (JUnit 5, Mockito, Spring Test) -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

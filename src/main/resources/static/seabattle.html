@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Морской бой — Онлайн (GraphQL & WebSockets)</title>
+    <script src="https://cdn.jsdelivr.net/npm/graphql-ws/umd/graphql-ws.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; background: #0b1329; color: #f1f5f9; text-align: center; margin: 0; padding: 20px; }
+        h1 { color: #38bdf8; margin-bottom: 5px; }
+
+        .auth-bar { background: #1e293b; padding: 15px; border-radius: 8px; max-width: 850px; margin: 10px auto; border: 1px solid #334155; }
+        input { padding: 8px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; font-size: 13px; }
+        button { padding: 8px 16px; border-radius: 6px; border: none; font-weight: bold; cursor: pointer; transition: 0.2s; background: #38bdf8; color: #0b1329; }
+        button:hover { background: #0ea5e9; }
+        button.ready-btn { background: #10b981; color: #fff; }
+        button.ready-btn:hover { background: #059669; }
+        button.random-btn { background: #f59e0b; color: #fff; }
+        button.random-btn:hover { background: #d97706; }
+        button:disabled { background: #475569 !important; color: #94a3b8 !important; cursor: not-allowed; }
+
+        .alert-auth { color: #f87171; font-weight: bold; font-size: 14px; margin-top: 8px; }
+        .status-container { font-size: 18px; margin: 15px 0; font-weight: 600; color: #facc15; }
+
+        .fleet-legend { font-size: 13px; color: #94a3b8; margin-bottom: 8px; }
+        .fleet-legend span { color: #38bdf8; font-weight: bold; }
+
+        .boards-container { display: flex; justify-content: center; gap: 40px; margin-top: 15px; flex-wrap: wrap; position: relative; }
+        .board-card { background: #1e293b; padding: 15px; border-radius: 12px; border: 1px solid #334155; position: relative; }
+        .board-title { margin-top: 0; margin-bottom: 10px; font-size: 16px; color: #94a3b8; }
+
+        .grid { display: grid; grid-template-columns: repeat(10, 32px); grid-template-rows: repeat(10, 32px); gap: 2px; background: #334155; padding: 3px; border-radius: 6px; }
+        .cell { width: 32px; height: 32px; background: #0f172a; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: bold; border-radius: 2px; user-select: none; }
+
+        /* Поле игрока */
+        #myBoard .cell { cursor: pointer; }
+        #myBoard .cell:hover { background: #1e3a8a; }
+
+        /* Поле соперника */
+        #enemyBoard .cell { cursor: pointer; }
+        #enemyBoard .cell:hover { background: #b91c1c; }
+
+        .cell.ship { background: #10b981 !important; }
+        .cell.hit { background: #ef4444 !important; color: #fff; }
+        .cell.miss { background: #475569 !important; color: #94a3b8; }
+
+        /* Оверлей блокировки полей до авторизации */
+        .lock-overlay {
+            position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(11, 19, 41, 0.85);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            border-radius: 12px; z-index: 10; backdrop-filter: blur(2px);
+        }
+        .lock-overlay .lock-icon { font-size: 40px; margin-bottom: 8px; }
+        .lock-overlay .lock-text { color: #f87171; font-weight: bold; font-size: 14px; max-width: 250px; }
+
+        .setup-actions { margin-top: 10px; display: flex; justify-content: center; gap: 10px; }
+        .log-box { margin: 25px auto 0; max-width: 800px; height: 120px; background: #0f172a; border-radius: 8px; padding: 10px; overflow-y: auto; text-align: left; font-family: monospace; font-size: 12px; border: 1px solid #334155; }
+    </style>
+</head>
+<body>
+
+<h1>Морской бой онлайн (GraphQL + WebSocket)</h1>
+
+<div class="auth-bar">
+    <div>
+        <input type="text" id="jwtToken" placeholder="Вставьте JWT Bearer токен" style="width: 240px;">
+        <button onclick="handleLoginToken()">Войти / Проверить</button>
+        <button onclick="createGame()" id="createBtn" disabled style="margin-left: 10px;">1. Создать игру</button>
+        <input type="text" id="gameIdInput" placeholder="ID игры" style="width: 140px; margin-left: 10px;" disabled>
+        <button onclick="joinGame()" id="joinBtn" disabled>2. Присоединиться</button>
+    </div>
+    <div id="authWarning" class="alert-auth">⚠️ Вы не зарегистрированы/не авторизованы! Введите токен.</div>
+</div>
+
+<div class="status-container" id="statusLabel">Пожалуйста, войдите в систему с помощью JWT токена</div>
+
+<div class="fleet-legend">
+    Требуемый флот: <span>1x4</span> (линкор), <span>2x3</span> (крейсера), <span>3x2</span> (эсминца), <span>4x1</span> (катера). Всего <span>20 палуб</span>. Корабли не должны касаться друг друга!
+</div>
+
+<div class="boards-container">
+    <!-- Поле игрока -->
+    <div class="board-card" id="myCard">
+        <div class="lock-overlay" id="myLockOverlay">
+            <div class="lock-icon">🔒</div>
+            <div class="lock-text">Поле заблокировано.<br>Введите токен для доступа.</div>
+        </div>
+        <h3 class="board-title" id="myTitle">Мой флот (Расстановка)</h3>
+        <div class="grid" id="myBoard"></div>
+        <div class="setup-actions" id="setupControls">
+            <button class="random-btn" onclick="generateRandomFleet()">🎲 Случайно</button>
+            <button class="ready-btn" onclick="confirmMyShips()">✅ Готов к бою!</button>
+        </div>
+    </div>
+
+    <!-- Поле противника -->
+    <div class="board-card" id="enemyCard">
+        <div class="lock-overlay" id="enemyLockOverlay">
+            <div class="lock-icon">🔒</div>
+            <div class="lock-text">Поле заблокировано.<br>Ожидание начала боя.</div>
+        </div>
+        <h3 class="board-title" id="enemyTitle">Поле противника (Атака)</h3>
+        <div class="grid" id="enemyBoard"></div>
+    </div>
+</div>
+
+<div class="log-box" id="logBox">--- Лог событий матча ---<br></div>
+
+<script>
+    let currentGameId = "";
+    let currentUser = "";
+    let isMyTurn = false;
+    let isSetupPhase = true;
+    let isAuthorized = false;
+    let myCustomShips = Array(10).fill(false).map(() => Array(10).fill(false));
+    let wsSubscription = null;
+
+    function initGrids() {
+        const myBoard = document.getElementById("myBoard");
+        const enemyBoard = document.getElementById("enemyBoard");
+        myBoard.innerHTML = ""; enemyBoard.innerHTML = "";
+
+        for (let i = 0; i < 10; i++) {
+            for (let j = 0; j < 10; j++) {
+                const c1 = document.createElement("div");
+                c1.className = "cell";
+                c1.id = `my-${i}-${j}`;
+                c1.onclick = () => toggleMyShipCell(i, j);
+                myBoard.appendChild(c1);
+
+                const c2 = document.createElement("div");
+                c2.className = "cell";
+                c2.id = `enemy-${i}-${j}`;
+                c2.onclick = () => onShoot(i, j);
+                enemyBoard.appendChild(c2);
+            }
+        }
+    }
+    initGrids();
+
+    function log(msg) {
+        const box = document.getElementById("logBox");
+        box.innerHTML += `[${new Date().toLocaleTimeString()}] ${msg}<br>`;
+        box.scrollTop = box.scrollHeight;
+    }
+
+    // Проверка и применение токена
+    function handleLoginToken() {
+        const token = document.getElementById("jwtToken").value.trim();
+        const warning = document.getElementById("authWarning");
+
+        if (!token) {
+            warning.style.display = "block";
+            warning.innerText = "❌ Вы не зарегистрированы! Пожалуйста, войдите в систему и введите действующий JWT-токен";
+            isAuthorized = false;
+            toggleLock(true);
+            return;
+        }
+
+        try {
+            const payload = JSON.parse(atob(token.split('.')[1]));
+            currentUser = payload.sub || payload.username || "Игрок";
+            warning.style.display = "none";
+            isAuthorized = true;
+
+            // Разблокируем кнопки
+            document.getElementById("createBtn").disabled = false;
+            document.getElementById("gameIdInput").disabled = false;
+            document.getElementById("joinBtn").disabled = false;
+
+            // Снимаем блокировку со своего поля
+            document.getElementById("myLockOverlay").style.display = "none";
+            document.getElementById("statusLabel").innerText = `Авторизован как: ${currentUser}. Создайте игру или введите ID.`;
+            document.getElementById("myTitle").innerText = `Мой флот (${currentUser})`;
+            log(`Успешный вход в систему под именем: ${currentUser}`);
+        } catch (e) {
+            warning.style.display = "block";
+            warning.innerText = "❌ Неверный формат JWT токена!";
+            isAuthorized = false;
+        }
+    }
+
+    function toggleLock(locked) {
+        document.getElementById("myLockOverlay").style.display = locked ? "flex" : "none";
+        document.getElementById("enemyLockOverlay").style.display = locked ? "flex" : "none";
+    }
+
+    async function fetchGraphQL(query, variables = {}) {
+        if (!isAuthorized) {
+            handleLoginToken();
+            return null;
+        }
+        const token = document.getElementById("jwtToken").value.trim();
+
+        const res = await fetch("/graphql", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + token
+            },
+            body: JSON.stringify({ query, variables })
+        });
+
+        const json = await res.json();
+        if (json.errors) {
+            log("Ошибка: " + json.errors[0].message);
+            throw new Error(json.errors[0].message);
+        }
+        return json.data;
+    }
+
+    function toggleMyShipCell(x, y) {
+        if (!isSetupPhase || !isAuthorized) return;
+        myCustomShips[x][y] = !myCustomShips[x][y];
+        const cell = document.getElementById(`my-${x}-${y}`);
+        if (myCustomShips[x][y]) {
+            cell.classList.add("ship");
+        } else {
+            cell.classList.remove("ship");
+        }
+    }
+
+    // ==================== ВАЛИДАЦИЯ ФЛОТА (1x4, 2x3, 3x2, 4x1) ====================
+    function validateFleet(board) {
+        const visited = Array(10).fill(false).map(() => Array(10).fill(false));
+        const shipSizes = [];
+
+        for (let i = 0; i < 10; i++) {
+            for (let j = 0; j < 10; j++) {
+                if (board[i][j] && !visited[i][j]) {
+                    // Обход корабля в ширину
+                    const cells = [];
+                    const queue = [[i, j]];
+                    visited[i][j] = true;
+
+                    while (queue.length > 0) {
+                        const [cx, cy] = queue.shift();
+                        cells.push([cx, cy]);
+
+                        // 4 направления (по горизонтали и вертикали)
+                        const dirs = [[0,1],[1,0],[0,-1],[-1,0]];
+                        for (let [dx, dy] of dirs) {
+                            const nx = cx + dx, ny = cy + dy;
+                            if (nx >= 0 && nx < 10 && ny >= 0 && ny < 10 && board[nx][ny] && !visited[nx][ny]) {
+                                visited[nx][ny] = true;
+                                queue.push([nx, ny]);
+                            }
+                        }
+                    }
+
+                    // Проверка формы (прямая линия)
+                    const rows = new Set(cells.map(c => c[0]));
+                    const cols = new Set(cells.map(c => c[1]));
+                    if (rows.size > 1 && cols.size > 1) {
+                        return { valid: false, error: "Корабль должен быть строго прямой линией, а не уголком!" };
+                    }
+
+                    // Проверка соприкосновения по диагонали с другими кораблями
+                    for (let [cx, cy] of cells) {
+                        const diagDirs = [[-1,-1],[-1,1],[1,-1],[1,1]];
+                        for (let [dx, dy] of diagDirs) {
+                            const nx = cx + dx, ny = cy + dy;
+                            if (nx >= 0 && nx < 10 && ny >= 0 && ny < 10 && board[nx][ny]) {
+                                if (!cells.some(([x, y]) => x === nx && y === ny)) {
+                                    return { valid: false, error: "Корабли не должны соприкасаться даже углами!" };
+                                }
+                            }
+                        }
+                    }
+
+                    shipSizes.push(cells.length);
+                }
+            }
+        }
+
+        // Подсчет количества кораблей каждого типа
+        const counts = { 4: 0, 3: 0, 2: 0, 1: 0 };
+        for (let size of shipSizes) {
+            if (counts[size] !== undefined) {
+                counts[size]++;
+            } else {
+                return { valid: false, error: `Обнаружен корабль недопустимого размера (${size} палуб)!` };
+            }
+        }
+
+        if (counts[4] === 1 && counts[3] === 2 && counts[2] === 3 && counts[1] === 4) {
+            return { valid: true };
+        }
+
+        return {
+            valid: false,
+            error: `Неверный состав флота! \nТребуется: 1x4, 2x3, 3x2, 4x1.\nУ вас: 4-палубных: ${counts[4]}/1, 3-палубных: ${counts[3]}/2, 2-палубных: ${counts[2]}/3, 1-палубных: ${counts[1]}/4.`
+        };
+    }
+
+    // ==================== СЛУЧАЙНАЯ РАССТАНОВКА (Многократно) ====================
+    function generateRandomFleet() {
+        if (!isSetupPhase || !isAuthorized) return;
+
+        let success = false;
+        let attempts = 0;
+        let board = null;
+
+        while (!success && attempts < 500) {
+            attempts++;
+            board = Array(10).fill(false).map(() => Array(10).fill(false));
+            const shipsToPlace = [4, 3, 3, 2, 2, 2, 1, 1, 1, 1];
+            let placedAll = true;
+
+            for (let size of shipsToPlace) {
+                let placed = false;
+                let shipAttempts = 0;
+
+                while (!placed && shipAttempts < 150) {
+                    shipAttempts++;
+                    const isHorizontal = Math.random() < 0.5;
+                    const x = Math.floor(Math.random() * (isHorizontal ? 10 : 10 - size + 1));
+                    const y = Math.floor(Math.random() * (isHorizontal ? 10 - size + 1 : 10));
+
+                    // Проверяем возможность размещения (включая ореол вокруг)
+                    let canPlace = true;
+                    for (let dx = -1; dx <= (isHorizontal ? 1 : size); dx++) {
+                        for (let dy = -1; dy <= (isHorizontal ? size : 1); dy++) {
+                            const checkX = x + dx;
+                            const checkY = y + dy;
+                            if (checkX >= 0 && checkX < 10 && checkY >= 0 && checkY < 10) {
+                                if (board[checkX][checkY]) {
+                                    canPlace = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!canPlace) break;
+                    }
+
+                    if (canPlace) {
+                        for (let s = 0; s < size; s++) {
+                            if (isHorizontal) board[x][y + s] = true;
+                            else board[x + s][y] = true;
+                        }
+                        placed = true;
+                    }
+                }
+
+                if (!placed) {
+                    placedAll = false;
+                    break;
+                }
+            }
+
+            if (placedAll) success = true;
+        }
+
+        if (success) {
+            myCustomShips = board;
+            for (let i = 0; i < 10; i++) {
+                for (let j = 0; j < 10; j++) {
+                    const cell = document.getElementById(`my-${i}-${j}`);
+                    cell.className = "cell" + (myCustomShips[i][j] ? " ship" : "");
+                }
+            }
+            log("Сгенерирована новая случайная раскладка флота (10 кораблей).");
+        }
+    }
+
+    // Подтверждение флота с проверкой
+    async function confirmMyShips() {
+        if (!currentGameId) {
+            return alert("Сначала создайте игру или присоединитесь к ней!");
+        }
+
+        // Валидация правил морского боя
+        const validation = validateFleet(myCustomShips);
+        if (!validation.valid) {
+            return alert(validation.error);
+        }
+
+        const shipsArray = [];
+        for (let i = 0; i < 10; i++) {
+            for (let j = 0; j < 10; j++) {
+                if (myCustomShips[i][j]) {
+                    shipsArray.push({ x: i, y: j });
+                }
+            }
+        }
+
+        try {
+            const query = `mutation($id: ID!, $ships: [ShipCoordinateInput!]!) {
+                    placeShips(gameId: $id, ships: $ships) { id status turn }
+                }`;
+            await fetchGraphQL(query, { id: currentGameId, ships: shipsArray });
+
+            document.getElementById("setupControls").style.display = "none";
+            log("Флот подтвержден (10 кораблей, 20 палуб). Ожидаем готовности соперника...");
+        } catch (err) {
+            alert(err.message);
+        }
+    }
+
+    async function createGame() {
+        try {
+            const data = await fetchGraphQL(`mutation { createGame { id player1 status turn } }`);
+            if (!data) return;
+
+            currentGameId = data.createGame.id;
+            document.getElementById("gameIdInput").value = currentGameId;
+            document.getElementById("statusLabel").innerText = `Игра создана! Расставьте корабли и подтвердите флот. ID: ${currentGameId}`;
+
+            isSetupPhase = true;
+            document.getElementById("setupControls").style.display = "flex";
+            log(`Матч создан. ID: ${currentGameId}. Расставляйте корабли.`);
+
+            connectWebSocket(currentGameId);
+        } catch (err) {
+            alert(err.message);
+        }
+    }
+
+    async function joinGame() {
+        const gameId = document.getElementById("gameIdInput").value.trim();
+        if (!gameId) return alert("Введите ID игры!");
+
+        try {
+            const data = await fetchGraphQL(`mutation($id: ID!) { joinGame(gameId: $id) { id player1 player2 status turn } }`, { id: gameId });
+            if (!data) return;
+
+            currentGameId = gameId;
+            isSetupPhase = true;
+            document.getElementById("setupControls").style.display = "flex";
+
+            log(`Вы присоединились к игре ${gameId}! Расставьте свой флот.`);
+            connectWebSocket(currentGameId);
+        } catch (err) {
+            alert(err.message);
+        }
+    }
+
+    async function onShoot(x, y) {
+        if (!currentGameId) return alert("Сначала создайте игру!");
+        if (isSetupPhase) return log("Идет фаза расстановки флота! Дождитесь подтверждения от обоих игроков.");
+        if (!isMyTurn) return log("Сейчас не ваш ход! Ожидайте выстрела соперника.");
+
+        try {
+            await fetchGraphQL(`mutation($id: ID!, $x: Int!, $y: Int!) { fireShot(gameId: $id, x: $x, y: $y) { x y result playerUsername } }`, {
+                id: currentGameId, x, y
+            });
+        } catch (err) {
+            log("Выстрел не удался: " + err.message);
+        }
+    }
+
+    function connectWebSocket(gameId) {
+        if (wsSubscription) wsSubscription();
+
+        const client = graphqlWs.createClient({
+            url: 'ws://' + window.location.host + '/graphql',
+            retryAttempts: 5,
+            keepAlive: 10000
+        });
+
+        wsSubscription = client.subscribe(
+            {
+                query: `subscription($id: ID!) {
+                        gameUpdated(gameId: $id) {
+                            id player1 player2 turn status winner
+                            lastMove { x y result playerUsername }
+                        }
+                    }`,
+                variables: { id: gameId }
+            },
+            {
+                next: (res) => {
+                    const game = res.data.gameUpdated;
+                    isMyTurn = (game.turn === currentUser);
+
+                    if (game.status === "IN_PROGRESS") {
+                        isSetupPhase = false;
+                        document.getElementById("setupControls").style.display = "none";
+                        document.getElementById("enemyLockOverlay").style.display = "none"; // Разблокируем вражеское поле
+                        const turnLabel = isMyTurn ? "👉 ВАШ ХОД! (Стреляйте по правому полю)" : `⏳ Ходит соперник (${game.turn})...`;
+                        document.getElementById("statusLabel").innerText = `БОЙ ИДЕТ! | ${turnLabel}`;
+                    } else if (game.status === "FINISHED") {
+                        document.getElementById("statusLabel").innerText = `🏆 ПОБЕДИТЕЛЬ: ${game.winner}!`;
+                        document.getElementById("enemyLockOverlay").style.display = "flex";
+                        document.getElementById("enemyLockOverlay").innerHTML = `<div class="lock-icon">🏆</div><div class="lock-text">Победитель: ${game.winner}</div>`;
+                    } else {
+                        document.getElementById("statusLabel").innerText = `Ожидание готовности игроков... Расставьте корабли и нажмите 'Готов к бою'.`;
+                    }
+
+                    if (game.lastMove) {
+                        const m = game.lastMove;
+                        const isShooterMe = (m.playerUsername === currentUser);
+
+                        log(`Игрок ${m.playerUsername} выстрелил в [${m.x}, ${m.y}] -> ${m.result}`);
+
+                        if (isShooterMe) {
+                            const cell = document.getElementById(`enemy-${m.x}-${m.y}`);
+                            if (cell) {
+                                cell.className = 'cell ' + m.result.toLowerCase();
+                                cell.innerText = (m.result === "HIT") ? "X" : "•";
+                            }
+                        } else {
+                            const cell = document.getElementById(`my-${m.x}-${m.y}`);
+                            if (cell) {
+                                cell.className = 'cell ' + m.result.toLowerCase();
+                                cell.innerText = (m.result === "HIT") ? "💥" : "•";
+                            }
+                        }
+                    }
+                },
+                error: (err) => log("Ошибка сокета: " + JSON.stringify(err)),
+                complete: () => log("Матч завершен.")
+            }
+        );
+    }
+</script>
+</body>
+</html>
