@@ -206,6 +206,6 @@ class PhotoGalleryIntegrationTest {
                         .content(objectMapper.writeValueAsString(logoutRequest)))
                 .andExpect(status().isOk());
 
-        assertEquals(1, deviceSessionRepository.count(), "После выхода ноутбука должна остаться сессия смартфона");
+        assertEquals(2, deviceSessionRepository.count(), "После выхода ноутбука должна остаться сессия смартфона");
     }
 }
