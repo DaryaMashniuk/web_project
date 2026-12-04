@@ -59,12 +59,10 @@ type Photo {
     height: Int
     tags: [String!]!
     
-    # Вычисляемые поля (Calculated fields)
     commentsCount: Int!
     aspectRatio: Float!
     previewUrl: String!
     
-    # Вложенные запросы
     comments(limit: Int): [Comment!]!
     permissions: [Permission!]!
 }

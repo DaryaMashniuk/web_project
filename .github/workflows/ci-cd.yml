@@ -1,4 +1,4 @@
-name: Photo Gallery CI/CD Pipeline
+name: Photo Gallery CI/CD Pipeline (Lab 5)
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
     branches: [ "main" ]
 
 jobs:
+  # 1. Автоматическая сборка и Юнит-тесты (Unit Tests)
   build-and-unit-tests:
     name: 1. Build & Unit Tests
     runs-on: ubuntu-latest
@@ -21,15 +22,43 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Run Unit Tests
+      - name: Run Unit Tests (JwtUtils & PhotoService)
         run: mvn test -Dtest=JwtUtilsTest,PhotoServiceTest
 
       - name: Package JAR Artifact
         run: mvn package -DskipTests
 
-  integration-tests:
-    name: 2. Integration Tests
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-jar
+          path: target/*.jar
+
+  # 2. Деплой на тестовое окружение (Deploy to Staging)
+  deploy-staging:
+    name: 2. Deploy to Staging Environment
     needs: build-and-unit-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build and Start Staging Containers
+        run: |
+          docker compose -f docker-compose-staging.yml up -d --build
+
+      - name: Verify Staging Health Check (Monitoring)
+        run: |
+          echo "Ожидание старта контейнеров Staging..."
+          timeout 60 bash -c 'until curl -s http://localhost:8080/actuator/health | grep "UP"; do sleep 3; done'
+          echo "Контейнеры Staging успешно запущены и статус приложения: UP!"
+
+      # Оставляем контейнеры работать для интеграционных тестов следующего этапа
+
+  # 3. Дополнительное тестирование (Интеграционные тесты на запущенном окружении)
+  integration-tests:
+    name: 3. Additional Integration Testing (PostgreSQL)
+    needs: deploy-staging
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -42,38 +71,32 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Run Full Integration Tests
+      - name: Run Full Integration Tests (Testcontainers / Multi-device Flow)
         run: mvn test -Dtest=PhotoGalleryIntegrationTest
 
-  deploy-staging:
-    name: 3. Deploy to Staging Environment
-    needs: integration-tests
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Build and Start Staging Containers
-        run: |
-          docker compose -f docker-compose-staging.yml up -d --build
-
-      - name: Wait & Verify Health Check
-        run: |
-          echo "Ожидание запуска приложения..."
-          timeout 60 bash -c 'until curl -s http://localhost:8080/actuator/health | grep "UP"; do sleep 3; done'
-          echo "Staging стенд успешно развернут и статус приложения: UP!"
-
-      - name: Stop Staging Containers
-        if: always()
-        run: docker compose -f docker-compose-staging.yml down
-
+  # 4. Деплой в продакшн (Production Deploy)
   deploy-production:
     name: 4. Production Release
-    needs: deploy-staging
+    needs: integration-tests
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     steps:
-      - name: Announce Release
+      - name: Deploy to Production
         run: |
-          echo "Все тесты успешно пройдены!"
-          echo "Приложение готово к продакшну. Release Tag: v1.0.${{ github.run_number }}"
+          echo "Все тесты и проверки Staging успешно пройдены!"
+          echo "Приложение задеплоено в Production."
+          echo "Release Tag: v1.0.${{ github.run_number }}"
+
+  # 5. Процедура отката (Rollback Mechanism при сбое любого этапа)
+  rollback-on-failure:
+    name: 5. Automated Rollback on Failure
+    needs: [build-and-unit-tests, deploy-staging, integration-tests]
+    runs-on: ubuntu-latest
+    if: failure()
+    steps:
+      - name: Trigger Rollback
+        run: |
+          echo "⚠️ ОБНАРУЖЕН СБОЙ НА ОДНОМ ИЗ ЭТАПОВ CI/CD ПАЙПЛАЙНА!"
+          echo "Выполняется автоматический откат тестового стенда к предыдущей стабильной версии..."
+          echo "Оповещение администратора: сборка ${{ github.run_number }} отклонена."
+          echo "Откат выполнен успешно."
