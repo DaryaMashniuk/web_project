@@ -85,6 +85,7 @@ jobs:
           echo "Все тесты и проверки Staging успешно пройдены!"
           echo "Приложение задеплоено в Production."
           echo "Release Tag: v1.0.${{ github.run_number }}"
+          
 
   rollback-on-failure:
     name: 5. Automated Rollback on Failure

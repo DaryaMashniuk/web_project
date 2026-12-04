@@ -86,7 +86,7 @@ class PhotoServiceTest {
 
         Photo updated = photoService.patchPhoto(1L, patchRequest);
 
-        assertEquals("Обновленный закат", updated.getTitle());
+        assertEquals("Обнов закат", updated.getTitle());
         verify(photoRepository).save(testPhoto);
     }
 
