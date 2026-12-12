@@ -1,14 +1,26 @@
-name: Photo Gallery CI/CD Pipeline (Lab 5)
+name: Photo Gallery CI/CD Pipeline (Lab 5 Advanced)
 
 on:
   push:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      rollback_sha:
+        description: "SHA коммита для отката (оставьте пустым для обычного пайплайна)"
+        required: false
+        type: string
+
+concurrency:
+  group: lab5-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  # 1. Сборка и Unit-тесты
   build-and-unit-tests:
     name: 1. Build & Unit Tests
+    if: ${{ github.event.inputs.rollback_sha == '' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -24,17 +36,18 @@ jobs:
       - name: Run Unit Tests (JwtUtils & PhotoService)
         run: mvn test -Dtest=JwtUtilsTest,PhotoServiceTest
 
-      - name: Package JAR Artifact
+      - name: Package JAR
         run: mvn package -DskipTests
 
-      - name: Upload Build Artifact
+      - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-jar
           path: target/*.jar
 
-  staging-and-integration-tests:
-    name: 2 & 3. Staging Deploy & Integration Tests
+  # 2. Деплой Staging, Интеграционные тесты и сохранение доступности при падении
+  staging-and-integration:
+    name: 2 & 3. Deploy Staging & Integration Tests
     needs: build-and-unit-tests
     runs-on: ubuntu-latest
     steps:
@@ -48,54 +61,77 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Build and Start Staging Containers
+      - name: Build & Deploy Staging
         run: |
           docker compose -f docker-compose-staging.yml up -d --build
 
-      - name: Verify Staging Health Check (Monitoring)
+      - name: Wait for Staging to be UP
         run: |
-          echo "Ожидание старта контейнеров Staging..."
+          echo "Ожидание запуска Staging..."
           timeout 60 bash -c 'until curl -s http://localhost:8080/actuator/health | grep "UP"; do sleep 3; done'
-          echo "Контейнеры Staging успешно запущены и статус приложения: UP!"
+          echo "Staging стенд готов к приему запросов!"
 
-      - name: Run Full Integration Tests
-        run: mvn test -Dtest=PhotoGalleryIntegrationTest
+      - name: Run Integration Tests against live Staging
+        run: mvn test -Dtest=StagingHttpTest,PhotoGalleryIntegrationTest
 
-      - name: Dump Staging Logs on Failure (Debugging)
+      - name: Capture Staging Metrics (Monitoring)
+        if: always()
+        run: |
+          echo "=== МЕТРИКИ СЕРВЕРА (Prometheus / Actuator) ==="
+          curl -s http://localhost:8080/actuator/metrics/http.server.requests || true
+          echo ""
+
+      # ЕСЛИ ТЕСТЫ УПАЛИ: контейнер НЕ удаляем, выводим логи и держим стенд живым 10 минут для запросов
+      - name: Keep Staging Alive on Failure for Debugging / Requests
         if: failure()
         run: |
-          echo "⚠️ ТЕСТЫ УПАЛИ! Сохраняем логи и состояние контейнеров:"
+          echo "⚠️ ТЕСТЫ УПАЛИ! Контейнеры Staging остаются запущенными!"
           docker compose -f docker-compose-staging.yml ps
-          docker compose -f docker-compose-staging.yml logs --tail 200
+          docker compose -f docker-compose-staging.yml logs --tail 100
+          echo "Проверка доступности: curl http://localhost:8080/actuator/health:"
+          curl -i http://localhost:8080/actuator/health || true
+          echo "Стенд доступен для снятия дампа еще 5 минут перед остановкой раннера..."
+          sleep 300
 
-      - name: Stop and Clean Staging Containers (Only on Success)
+      # Контейнеры выключаются ТОЛЬКО если все тесты прошли успешно!
+      - name: Stop Staging on Success
         if: success()
-        run: |
-          echo "Тесты прошли успешно. Очищаем тестовые контейнеры Staging..."
-          docker compose -f docker-compose-staging.yml down
+        run: docker compose -f docker-compose-staging.yml down
 
-  deploy-production:
+  # 4. Продакшн деплой и проверка запросами
+  production:
     name: 4. Production Release
-    needs: staging-and-integration-tests
+    needs: staging-and-integration
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event.inputs.rollback_sha == ''
     steps:
-      - name: Deploy to Production
-        run: |
-          echo "Все тесты и проверки Staging успешно пройдены!"
-          echo "Приложение задеплоено в Production."
-          echo "Release Tag: v1.0.${{ github.run_number }}"
-          
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-  rollback-on-failure:
-    name: 5. Automated Rollback on Failure
-    needs: [build-and-unit-tests, staging-and-integration-tests]
-    runs-on: ubuntu-latest
-    if: failure()
-    steps:
-      - name: Trigger Rollback
+      - name: Deploy Production Containers
         run: |
-          echo "⚠️ ОБНАРУЖЕН СБОЙ НА ЭТАПЕ СБОРКИ ИЛИ ТЕСТИРОВАНИЯ!"
-          echo "Контейнеры стенда НЕ очищались для возможности дебага."
-          echo "Релиз в Production заблокирован."
-          echo "Оповещение: сборка ${{ github.run_number }} отклонена."
+          docker compose -f docker-compose-production.yml up -d --build
+
+      - name: Verify Production is live (Live Requests)
+        run: |
+          echo "Ожидание старта Production (порт 8081)..."
+          timeout 60 bash -c 'until curl -s http://localhost:8081/actuator/health | grep "UP"; do sleep 3; done'
+          echo "Production успешно развернут и принимает запросы на порту 8081!"
+          curl -i http://localhost:8081/actuator/health
+
+  rollback:
+    name: 5. Rollback Production to Known-Good SHA
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.rollback_sha != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout specific revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.rollback_sha }}
+
+      - name: Deploy Rolled Back Revision
+        run: |
+          echo "Выполняется откат Production к ревизии ${{ github.event.inputs.rollback_sha }}..."
+          docker compose -f docker-compose-production.yml up -d --build
+          timeout 60 bash -c 'until curl -s http://localhost:8081/actuator/health | grep "UP"; do sleep 3; done'
+          echo "Откат успешно завершен! Рабочая версия запущена."

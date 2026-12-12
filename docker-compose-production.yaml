@@ -1,0 +1,29 @@
+services:
+  postgres-prod:
+    image: postgres:16-alpine
+    container_name: photogallery-prod-postgres
+    environment:
+      POSTGRES_DB: photogallery_prod
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_prod_password
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  app-prod:
+    build: .
+    container_name: photogallery-prod-app
+    ports:
+      - "8081:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-prod:5432/photogallery_prod
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres_prod_password
+      JWT_SECRET: production-super-secret-key-that-is-at-least-256-bits-long!
+    depends_on:
+      postgres-prod:
+        condition: service_healthy
