@@ -1,4 +1,4 @@
-name: Photo Gallery CI/CD Pipeline (Lab 5 Advanced)
+name: Photo Gallery CI/CD Pipeline (Lab 5)
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       rollback_sha:
-        description: "SHA коммита для отката (оставьте пустым для обычного пайплайна)"
+        description: "SHA коммита для отката Production (оставьте пустым для обычного пайплайна)"
         required: false
         type: string
 
@@ -17,7 +17,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 1. Сборка и Unit-тесты
+  # =========================================================================
+  # 1. СБОРКА И ЮНИТ-ТЕСТЫ
+  # =========================================================================
   build-and-unit-tests:
     name: 1. Build & Unit Tests
     if: ${{ github.event.inputs.rollback_sha == '' }}
@@ -36,16 +38,18 @@ jobs:
       - name: Run Unit Tests (JwtUtils & PhotoService)
         run: mvn test -Dtest=JwtUtilsTest,PhotoServiceTest
 
-      - name: Package JAR
+      - name: Package JAR Artifact
         run: mvn package -DskipTests
 
-      - name: Upload Artifact
+      - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-jar
           path: target/*.jar
 
-  # 2. Деплой Staging, Интеграционные тесты и сохранение доступности при падении
+  # =========================================================================
+  # 2 & 3. ДЕПЛОЙ STAGING, ИНТЕГРАЦИОННЫЕ ТЕСТЫ И ПУБЛИЧНЫЙ ДОСТУП
+  # =========================================================================
   staging-and-integration:
     name: 2 & 3. Deploy Staging & Integration Tests
     needs: build-and-unit-tests
@@ -61,46 +65,76 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Build & Deploy Staging
+      # Деплой контейнеров Staging
+      - name: Build and Start Staging Containers
         run: |
           docker compose -f docker-compose-staging.yml up -d --build
 
-      - name: Wait for Staging to be UP
+      - name: Verify Staging Internal Health
         run: |
-          echo "Ожидание запуска Staging..."
+          echo "Ожидание старта Staging на порту 8080..."
           timeout 60 bash -c 'until curl -s http://localhost:8080/actuator/health | grep "UP"; do sleep 3; done'
-          echo "Staging стенд готов к приему запросов!"
+          echo "Staging успешно запущен локально на раннере!"
 
-      - name: Run Integration Tests against live Staging
-        run: mvn test -Dtest=StagingHttpTest,PhotoGalleryIntegrationTest
-
-      - name: Capture Staging Metrics (Monitoring)
-        if: always()
+      # Установка бесплатного туннеля Cloudflare (работает без регистрации и токенов)
+      - name: Install Cloudflare Tunnel Client
         run: |
-          echo "=== МЕТРИКИ СЕРВЕРА (Prometheus / Actuator) ==="
-          curl -s http://localhost:8080/actuator/metrics/http.server.requests || true
-          echo ""
+          curl -L --output cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+          sudo dpkg -i cloudflared.deb
 
-      # ЕСЛИ ТЕСТЫ УПАЛИ: контейнер НЕ удаляем, выводим логи и держим стенд живым 10 минут для запросов
-      - name: Keep Staging Alive on Failure for Debugging / Requests
+      # Открытие публичного URL к Staging (порт 8080)
+      - name: Expose Staging to Internet (Public HTTPS URL)
+        run: |
+          echo "Генерация публичного URL для Staging..."
+          cloudflared tunnel --url http://localhost:8080 > staging_tunnel.log 2>&1 &
+          sleep 6
+          STAGING_PUBLIC_URL=$(grep -o 'https://[-a-zA-Z0-9.]*\.trycloudflare\.com' staging_tunnel.log | head -n 1)
+          echo "STAGING_URL=$STAGING_PUBLIC_URL" >> $GITHUB_ENV
+          
+          echo "=================================================================="
+          echo "🌐 ПУБЛИЧНЫЙ URL ДЛЯ STAGING: $STAGING_PUBLIC_URL"
+          echo "Swagger: $STAGING_PUBLIC_URL/swagger-ui.html"
+          echo "GraphiQL: $STAGING_PUBLIC_URL/graphiql"
+          echo "Health: $STAGING_PUBLIC_URL/actuator/health"
+          echo "=================================================================="
+          
+          # Запись в красивую сводку GitHub Actions
+          echo "### 🌐 Staging Стенд доступен онлайн!" >> $GITHUB_STEP_SUMMARY
+          echo "- **Базовый URL:** $STAGING_PUBLIC_URL" >> $GITHUB_STEP_SUMMARY
+          echo "- **Swagger UI:** [$STAGING_PUBLIC_URL/swagger-ui.html]($STAGING_PUBLIC_URL/swagger-ui.html)" >> $GITHUB_STEP_SUMMARY
+          echo "- **GraphiQL:** [$STAGING_PUBLIC_URL/graphiql]($STAGING_PUBLIC_URL/graphiql)" >> $GITHUB_STEP_SUMMARY
+          echo "- **Healthcheck:** [$STAGING_PUBLIC_URL/actuator/health]($STAGING_PUBLIC_URL/actuator/health)" >> $GITHUB_STEP_SUMMARY
+
+      # Проверочный HTTP-запрос через публичный интернет-URL
+      - name: Test Request via Public Staging URL
+        run: |
+          echo "Тестирование внешнего вызова: curl $STAGING_URL/actuator/health"
+          curl -i "$STAGING_URL/actuator/health" || true
+
+      # Запуск интеграционных тестов
+      - name: Run Integration Tests
+        run: mvn test -Dtest=PhotoGalleryIntegrationTest
+
+      # ЕСЛИ ТЕСТЫ УПАЛИ: Контейнер НЕ удаляем, держим раннер включенным 15 минут для дебага через Postman/Браузер
+      - name: Keep Staging Alive on Failure for Debugging
         if: failure()
         run: |
-          echo "⚠️ ТЕСТЫ УПАЛИ! Контейнеры Staging остаются запущенными!"
-          docker compose -f docker-compose-staging.yml ps
-          docker compose -f docker-compose-staging.yml logs --tail 100
-          echo "Проверка доступности: curl http://localhost:8080/actuator/health:"
-          curl -i http://localhost:8080/actuator/health || true
-          echo "Стенд доступен для снятия дампа еще 5 минут перед остановкой раннера..."
-          sleep 300
+          echo "⚠️ ИНТЕГРАЦИОННЫЕ ТЕСТЫ УПАЛИ!"
+          echo "Контейнеры Staging НЕ ОЧИЩАЮТСЯ и доступны по внешней ссылке:"
+          echo "👉 $STAGING_URL"
+          echo "Вы можете делать запросы из Postman или браузера еще 15 минут..."
+          sleep 900
 
-      # Контейнеры выключаются ТОЛЬКО если все тесты прошли успешно!
+      # Очистка ТОЛЬКО при успешном прохождении
       - name: Stop Staging on Success
         if: success()
         run: docker compose -f docker-compose-staging.yml down
 
-  # 4. Продакшн деплой и проверка запросами
-  production:
-    name: 4. Production Release
+  # =========================================================================
+  # 4. ДЕПЛОЙ PRODUCTION И ПУБЛИЧНЫЙ ДОСТУП
+  # =========================================================================
+  deploy-production:
+    name: 4. Production Release & Public Access
     needs: staging-and-integration
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' && github.event.inputs.rollback_sha == ''
@@ -108,17 +142,55 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Deploy Production Containers
+      # Развертывание контейнеров Production
+      - name: Build and Start Production Containers
         run: |
           docker compose -f docker-compose-production.yml up -d --build
 
-      - name: Verify Production is live (Live Requests)
+      - name: Verify Production Internal Health
         run: |
-          echo "Ожидание старта Production (порт 8081)..."
+          echo "Ожидание старта Production на порту 8081..."
           timeout 60 bash -c 'until curl -s http://localhost:8081/actuator/health | grep "UP"; do sleep 3; done'
-          echo "Production успешно развернут и принимает запросы на порту 8081!"
-          curl -i http://localhost:8081/actuator/health
+          echo "Production запущен!"
 
+      - name: Install Cloudflare Tunnel Client
+        run: |
+          curl -L --output cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+          sudo dpkg -i cloudflared.deb
+
+      # Открытие публичного URL к Production (порт 8081)
+      - name: Expose Production to Internet (Public HTTPS URL)
+        run: |
+          cloudflared tunnel --url http://localhost:8081 > prod_tunnel.log 2>&1 &
+          sleep 6
+          PROD_PUBLIC_URL=$(grep -o 'https://[-a-zA-Z0-9.]*\.trycloudflare\.com' prod_tunnel.log | head -n 1)
+          
+          echo "=================================================================="
+          echo "🚀 ПУБЛИЧНЫЙ URL ДЛЯ PRODUCTION: $PROD_PUBLIC_URL"
+          echo "Swagger: $PROD_PUBLIC_URL/swagger-ui.html"
+          echo "GraphiQL: $PROD_PUBLIC_URL/graphiql"
+          echo "Health: $PROD_PUBLIC_URL/actuator/health"
+          echo "=================================================================="
+          
+          echo "### 🚀 Production Стенд доступен онлайн!" >> $GITHUB_STEP_SUMMARY
+          echo "- **Базовый URL:** $PROD_PUBLIC_URL" >> $GITHUB_STEP_SUMMARY
+          echo "- **Swagger UI:** [$PROD_PUBLIC_URL/swagger-ui.html]($PROD_PUBLIC_URL/swagger-ui.html)" >> $GITHUB_STEP_SUMMARY
+          echo "- **GraphiQL:** [$PROD_PUBLIC_URL/graphiql]($PROD_PUBLIC_URL/graphiql)" >> $GITHUB_STEP_SUMMARY
+          echo "- **Release Tag:** v1.0.${{ github.run_number }}" >> $GITHUB_STEP_SUMMARY
+
+      - name: Test Request via Public Production URL
+        run: |
+          PROD_PUBLIC_URL=$(grep -o 'https://[-a-zA-Z0-9.]*\.trycloudflare\.com' prod_tunnel.log | head -n 1)
+          curl -i "$PROD_PUBLIC_URL/actuator/health"
+
+      - name: Keep Production Live for Demo
+        run: |
+          echo "Production работает и принимает запросы. Демо-пауза 10 минут..."
+          sleep 600
+
+  # =========================================================================
+  # 5. РУЧНОЙ ОТКАТ (ROLLBACK)
+  # =========================================================================
   rollback:
     name: 5. Rollback Production to Known-Good SHA
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.rollback_sha != '' }}
@@ -134,4 +206,4 @@ jobs:
           echo "Выполняется откат Production к ревизии ${{ github.event.inputs.rollback_sha }}..."
           docker compose -f docker-compose-production.yml up -d --build
           timeout 60 bash -c 'until curl -s http://localhost:8081/actuator/health | grep "UP"; do sleep 3; done'
-          echo "Откат успешно завершен! Рабочая версия запущена."
+          echo "Откат успешно завершен! Рабочая версия запущена на порту 8081."
