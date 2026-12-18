@@ -16,5 +16,19 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  floci:
+    image: localstack/localstack:3.8.1
+    container_name: floci-cloud-emulator
+    ports:
+      - "4566:4566"
+    environment:
+      - SERVICES=dynamodb,s3,lambda,apigateway,iam
+      - AWS_DEFAULT_REGION=us-east-1
+      - DEBUG=1
+    volumes:
+      - floci-data:/var/lib/localstack
+
 volumes:
   pgdata:
+  floci-data:

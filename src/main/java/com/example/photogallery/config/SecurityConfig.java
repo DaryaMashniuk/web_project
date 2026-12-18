@@ -33,21 +33,24 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        // Открытые маршруты для авторизации (Лаба 4 и Лаба 10), Документации, GraphQL и Морского боя
                         .requestMatchers(
                                 "/api/auth/register",
                                 "/api/auth/login",
                                 "/api/auth/refresh",
                                 "/api/auth/logout",
+                                "/api/aws/auth/**",
                                 "/swagger-ui.html",
                                 "/swagger-ui/**",
                                 "/v3/api-docs/**",
                                 "/actuator/**",
-                                "/error",
                                 "/graphql",
                                 "/graphiql",
                                 "/graphiql/**",
-                                "/seabattle.html"
-                                ).permitAll()
+                                "/seabattle.html",
+                                "/error"
+                        ).permitAll()
+                        // Закрытые маршруты: требуют действующий Bearer JWT (Лаба 4 и тесты Лабы 5)
                         .requestMatchers("/api/auth/me", "/api/photos/**").authenticated()
                         .anyRequest().authenticated()
                 )
